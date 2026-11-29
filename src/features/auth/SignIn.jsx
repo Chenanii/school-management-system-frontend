@@ -176,12 +176,12 @@ export default function SignIn({ onSignIn, onCreateAccount, initialEmail = '', n
               </label>
               <label className="field-label">
                 Create a password
-                <PasswordInput autoComplete="new-password" minLength={12} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} required />
-                <span className="parent-access-help">Use at least 12 characters.</span>
+                <PasswordInput autoComplete="new-password" minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} required />
+                <span className="parent-access-help">Use at least 8 characters.</span>
               </label>
               <label className="field-label">
                 Confirm password
-                <PasswordInput autoComplete="new-password" minLength={12} maxLength={128} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required />
+                <PasswordInput autoComplete="new-password" minLength={8} maxLength={128} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required />
               </label>
               {password !== confirmation && confirmation && <p className="form-error" role="alert">Passwords do not match.</p>}
             </>

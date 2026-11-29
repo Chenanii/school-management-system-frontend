@@ -7,7 +7,9 @@ import {
   UsersRound,
   Camera,
   Download,
+  X,
 } from "lucide-react";
+import { createPortal } from "react-dom";
 import {
   downloadAttendanceReport,
   downloadStudentQr,
@@ -55,10 +57,14 @@ export default function ClassAttendancePage({ user, signOut }) {
   const [classGroupId, setClassGroupId] = useState("");
   const [date, setDate] = useState(todayLocal);
   const [classes, setClasses] = useState([]);
+  const [visibleClassCount, setVisibleClassCount] = useState(4);
+  const [activeAttendanceTab, setActiveAttendanceTab] = useState("overview");
   const [sheet, setSheet] = useState(null);
   const [loadingTerms, setLoadingTerms] = useState(true);
   const [loadingClasses, setLoadingClasses] = useState(false);
   const [loadingSheet, setLoadingSheet] = useState(false);
+  const [sheetLoadAttempt, setSheetLoadAttempt] = useState(0);
+  const [sheetError, setSheetError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -74,9 +80,16 @@ export default function ClassAttendancePage({ user, signOut }) {
   const [lastScanned, setLastScanned] = useState(null);
   const [cameraMessage, setCameraMessage] = useState("");
   const [cameraActive, setCameraActive] = useState(false);
+  const [cameraRequested, setCameraRequested] = useState(false);
   const [scannerCycle, setScannerCycle] = useState(0);
   const cameraVideo = useRef(null);
   const cameraControls = useRef(null);
+  const registerDialog = useRef(null);
+  const registerTrigger = useRef(null);
+  const closeRegisterRef = useRef(null);
+  const cameraStarting = useRef(false);
+  const cameraRequestedRef = useRef(cameraRequested);
+  const initialAttendance = useRef(null);
   const scannedEnrollments = useRef(new Set());
   const pendingCodes = useRef(new Set());
   const duplicateCooldowns = useRef(new Map());
@@ -140,6 +153,7 @@ export default function ClassAttendancePage({ user, signOut }) {
     setClasses([]);
     setClassGroupId("");
     setSheet(null);
+    setVisibleClassCount(4);
     if (!termId) return undefined;
     setLoadingClasses(true);
     setError("");
@@ -166,16 +180,25 @@ export default function ClassAttendancePage({ user, signOut }) {
   useEffect(() => {
     let cancelled = false;
     setSheet(null);
+    setSheetError("");
+    initialAttendance.current = null;
     if (!termId || !classGroupId || !date) return undefined;
     setLoadingSheet(true);
     setError("");
     fetchAttendanceSheet({ termId, classGroupId, date })
       .then((result) => {
-        if (!cancelled) setSheet(result.data);
+        if (!cancelled) {
+          setSheet(result.data);
+          initialAttendance.current = result.data.students.map((row) => ({
+            enrollmentId: row.enrollmentId,
+            status: row.status,
+            note: row.note || "",
+          }));
+        }
       })
       .catch((cause) => {
         if (!cancelled) {
-          setError(cause.message);
+          setSheetError(cause.message);
           if (cause.status === 401) signOut();
         }
       })
@@ -185,7 +208,74 @@ export default function ClassAttendancePage({ user, signOut }) {
     return () => {
       cancelled = true;
     };
-  }, [termId, classGroupId, date, signOut]);
+  }, [termId, classGroupId, date, signOut, sheetLoadAttempt]);
+
+  useEffect(() => {
+    if (!classGroupId) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    registerDialog.current?.focus();
+    function handleKeyDown(event) {
+      if (event.key === "Escape") {
+        closeRegisterRef.current?.();
+        return;
+      }
+      if (event.key === "Tab") {
+        const dialog = registerDialog.current;
+        const focusable = dialog?.querySelectorAll(
+          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
+        );
+        if (!focusable?.length) {
+          event.preventDefault();
+          dialog?.focus();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (!dialog.contains(document.activeElement)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+      cameraRequestedRef.current = false;
+      setCameraRequested(false);
+      registerTrigger.current?.focus();
+    };
+  }, [classGroupId]);
+
+  const markedCount = sheet?.students.filter((row) => row.status).length || 0;
+  const canEditAttendance = Boolean(sheet?.canRecord);
+  cameraRequestedRef.current = cameraRequested;
+
+  useEffect(() => {
+    if (
+      classGroupId &&
+      sheet &&
+      !loadingSheet &&
+      canEditAttendance &&
+      sheet.term.status === "OPEN" &&
+      attendanceMethod === "QR_SCAN"
+    )
+      document.getElementById("attendance-scan-code")?.focus();
+  }, [
+    classGroupId,
+    sheet?.classGroup?.id,
+    sheet?.term?.status,
+    loadingSheet,
+    canEditAttendance,
+    attendanceMethod,
+  ]);
 
   useEffect(() => {
     scannedEnrollments.current = new Set(
@@ -199,8 +289,6 @@ export default function ClassAttendancePage({ user, signOut }) {
     setLastScanned(null);
   }, [termId, classGroupId, date]);
 
-  const markedCount = sheet?.students.filter((row) => row.status).length || 0;
-  const canEditAttendance = Boolean(sheet?.canRecord);
   useEffect(() => {
     if (
       attendanceMethod !== "QR_SCAN" ||
@@ -208,7 +296,8 @@ export default function ClassAttendancePage({ user, signOut }) {
       loadingSheet ||
       !canEditAttendance ||
       sheet.term.status !== "OPEN" ||
-      !classGroupId
+      !classGroupId ||
+      !cameraRequested
     )
       return undefined;
     startCamera();
@@ -223,12 +312,23 @@ export default function ClassAttendancePage({ user, signOut }) {
     loadingSheet,
     canEditAttendance,
     sheet?.term?.status,
+    cameraRequested,
     classGroupId,
     termId,
     date,
     scannerCycle,
   ]);
   const selectedTerm = terms.find((term) => term.id === termId);
+  useEffect(() => {
+    if (!selectedTerm?.startDate || !selectedTerm?.endDate) return;
+    const minDate = selectedTerm.startDate.slice(0, 10);
+    const maxDate = [
+      todayLocal(),
+      selectedTerm.endDate.slice(0, 10),
+    ].sort()[0];
+    if (date < minDate) setDate(minDate);
+    else if (date > maxDate) setDate(maxDate);
+  }, [selectedTerm?.id, selectedTerm?.startDate, selectedTerm?.endDate, date]);
   const counts = useMemo(
     () =>
       (sheet?.students || []).reduce(
@@ -250,7 +350,46 @@ export default function ClassAttendancePage({ user, signOut }) {
     }));
   }
 
+  function hasUnsavedAttendance() {
+    if (!sheet || !initialAttendance.current) return false;
+    const initial = new Map(
+      initialAttendance.current.map((row) => [row.enrollmentId, row]),
+    );
+    return sheet.students.some((row) => {
+      const original = initial.get(row.enrollmentId);
+      return (
+        !original ||
+        row.status !== original.status ||
+        (row.note || "") !== original.note
+      );
+    });
+  }
+
+  function closeRegister() {
+    if (saving) return;
+    if (
+      hasUnsavedAttendance() &&
+      !window.confirm(
+        "You have unsaved attendance changes. Close without saving?",
+      )
+    )
+      return;
+    cameraRequestedRef.current = false;
+    setCameraRequested(false);
+    setClassGroupId("");
+    setSheet(null);
+  }
+
+  closeRegisterRef.current = closeRegister;
+
   function markAllPresent() {
+    if (
+      !sheet ||
+      !window.confirm(
+        `Mark all ${sheet.students.length} students present? You can still change individual marks before saving.`,
+      )
+    )
+      return;
     setSheet((current) => ({
       ...current,
       students: current.students.map((row) => ({ ...row, status: "PRESENT" })),
@@ -266,7 +405,7 @@ export default function ClassAttendancePage({ user, signOut }) {
     window.clearTimeout(scanErrorTimer.current);
     scanErrorTimer.current = window.setTimeout(
       () => setScanErrorPopup(""),
-      2000,
+      5000,
     );
   }
 
@@ -328,13 +467,14 @@ export default function ClassAttendancePage({ user, signOut }) {
   }
 
   async function startCamera() {
-    if (cameraControls.current) return;
+    if (cameraControls.current || cameraStarting.current) return;
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraMessage(
         "Camera access requires a secure page (HTTPS or localhost) and a browser that supports cameras.",
       );
       return;
     }
+    cameraStarting.current = true;
     try {
       setCameraMessage("Requesting camera access…");
       const { BrowserQRCodeReader } = await import("@zxing/browser");
@@ -367,6 +507,10 @@ export default function ClassAttendancePage({ user, signOut }) {
           );
         },
       );
+      if (!cameraRequestedRef.current) {
+        controls.stop();
+        return;
+      }
       cameraControls.current = controls;
       setCameraActive(true);
       setCameraMessage(
@@ -380,6 +524,8 @@ export default function ClassAttendancePage({ user, signOut }) {
         cause.message ||
           "Could not access the camera. Check the browser camera permission and try again.",
       );
+    } finally {
+      cameraStarting.current = false;
     }
   }
 
@@ -409,7 +555,34 @@ export default function ClassAttendancePage({ user, signOut }) {
           note,
         })),
       });
+      setClasses((current) =>
+        current.map((item) =>
+          item.classGroupId === classGroupId
+            ? {
+                ...item,
+                attendance: {
+                  saved: true,
+                  marked: sheet.students.length,
+                  total: sheet.students.length,
+                  summary: sheet.students.reduce(
+                    (summary, row) => {
+                      if (row.status) summary[row.status] += 1;
+                      return summary;
+                    },
+                    { PRESENT: 0, ABSENT: 0, LATE: 0, EXCUSED: 0 },
+                  ),
+                  recordedBy: "You",
+                },
+              }
+            : item,
+        ),
+      );
       setNotice("Attendance saved for this class and date.");
+      initialAttendance.current = sheet.students.map((row) => ({
+        enrollmentId: row.enrollmentId,
+        status: row.status,
+        note: row.note || "",
+      }));
       setSheet((current) => ({ ...current, saved: true }));
     } catch (cause) {
       setError(cause.message);
@@ -444,7 +617,10 @@ export default function ClassAttendancePage({ user, signOut }) {
         }
       })
       .catch((cause) => {
-        if (!cancelled) setError(cause.message);
+        if (!cancelled) {
+          setError(cause.message);
+          if (cause.status === 401) signOut();
+        }
       })
       .finally(() => {
         if (!cancelled) setReportLoading(false);
@@ -452,7 +628,7 @@ export default function ClassAttendancePage({ user, signOut }) {
     return () => {
       cancelled = true;
     };
-  }, [canViewReport, termId, reportGroupId]);
+  }, [canViewReport, termId, reportGroupId, signOut]);
 
   async function downloadReport(format) {
     setReportDownloading(true);
@@ -460,7 +636,7 @@ export default function ClassAttendancePage({ user, signOut }) {
     try {
       await downloadAttendanceReport({
         termId,
-        classGroupId: reportGroupId || undefined,
+        classGroupId: reportStudentId ? undefined : reportGroupId || undefined,
         studentId: reportStudentId || undefined,
         format,
       });
@@ -492,14 +668,20 @@ export default function ClassAttendancePage({ user, signOut }) {
           </p>
         </div>
       </div>
+
       <section className="panel attendance-panel">
         <div className="attendance-toolbar">
           <label className="field-label">
             Academic term
             <select
+              id="attendance-term"
               className="filter-select"
               value={termId}
-              onChange={(event) => setTermId(event.target.value)}
+              onChange={(event) => {
+                setTermId(event.target.value);
+                setReportGroupId("");
+                setReportStudentId("");
+              }}
               disabled={loadingTerms}
             >
               <option value="">
@@ -516,16 +698,29 @@ export default function ClassAttendancePage({ user, signOut }) {
           <label className="field-label">
             Attendance date
             <input
+              id="attendance-date"
               className="filter-select"
               type="date"
               value={date}
-              max={todayLocal()}
+              min={selectedTerm?.startDate?.slice(0, 10)}
+              max={
+                selectedTerm?.endDate
+                  ? [
+                      todayLocal(),
+                      selectedTerm.endDate.slice(0, 10),
+                    ].sort()[0]
+                  : todayLocal()
+              }
+              aria-describedby="attendance-date-help"
               onChange={(event) => {
                 setDate(event.target.value);
                 setClassGroupId("");
                 setNotice("");
               }}
             />
+            <span className="attendance-field-help" id="attendance-date-help">
+              Choose a date within the selected term, up to today.
+            </span>
           </label>
         </div>
         {selectedTerm && selectedTerm.status !== "OPEN" && (
@@ -537,103 +732,72 @@ export default function ClassAttendancePage({ user, signOut }) {
           </div>
         )}
         {canViewReport && (
-          <div className="attendance-report">
-            <div className="attendance-report-heading">
-              <div>
-                <strong>Attendance report</strong>
-                <span>
-                  Saved register days in the selected term. Late marks count as
-                  present; excused marks are excluded from the percentage.
-                </span>
-              </div>
-              <div className="attendance-report-actions">
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => downloadReport("excel")}
-                  disabled={reportDownloading || !termId}
-                >
-                  Download Excel
-                </button>
-              </div>
-            </div>
-            <div className="attendance-report-filters">
-              <label className="field-label">
-                Class group
-                <select
-                  className="filter-select"
-                  value={reportGroupId}
-                  onChange={(event) => setReportGroupId(event.target.value)}
-                >
-                  <option value="">All class groups</option>
-                  {reportGroups.map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.classLevel} · {group.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field-label">
-                Individual student
-                <select
-                  className="filter-select"
-                  value={reportStudentId}
-                  onChange={(event) => setReportStudentId(event.target.value)}
-                >
-                  <option value="">All students</option>
-                  {reportStudents.map((row) => (
-                    <option key={row.studentId} value={row.studentId}>
-                      {row.studentName} · {row.admissionNumber}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {reportLoading ? (
-              <div className="table-message">Loading attendance report…</div>
-            ) : (
-              <div className="attendance-report-table-wrap">
-                <table className="attendance-report-table">
-                  <thead>
-                    <tr>
-                      <th>Student name</th>
-                      <th>Admission number</th>
-                      <th>Class level</th>
-                      <th>Class group</th>
-                      <th>Term</th>
-                      <th>Academic year</th>
-                      <th>Days present</th>
-                      <th>Days absent</th>
-                      <th>Attendance</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visibleReportRows.map((row) => (
-                      <tr key={row.studentId}>
-                        <td>{row.studentName}</td>
-                        <td>{row.admissionNumber}</td>
-                        <td>{row.classLevel}</td>
-                        <td>{row.classGroup || "-"}</td>
-                        <td>{row.term}</td>
-                        <td>{row.academicYear}</td>
-                        <td>{row.totalDaysPresent}</td>
-                        <td>{row.totalDaysAbsent}</td>
-                        <td>{row.percentageAttendance}%</td>
-                      </tr>
-                    ))}
-                    {!visibleReportRows.length && (
-                      <tr>
-                        <td className="attendance-report-empty" colSpan="9">
-                          {reportRows.length
-                            ? "No student matches this selection."
-                            : "No attendance report data is available for this term."}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
+          <div
+            className="attendance-tabs"
+            role="tablist"
+            aria-label="Attendance sections"
+            onKeyDown={(event) => {
+              const tabs = Array.from(
+                event.currentTarget.querySelectorAll('[role="tab"]'),
+              );
+              const currentIndex = tabs.indexOf(event.target);
+              let nextIndex;
+              if (event.key === "ArrowRight") {
+                nextIndex = (currentIndex + 1) % tabs.length;
+              } else if (event.key === "ArrowLeft") {
+                nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+              } else if (event.key === "Home") {
+                nextIndex = 0;
+              } else if (event.key === "End") {
+                nextIndex = tabs.length - 1;
+              } else {
+                return;
+              }
+              event.preventDefault();
+              tabs[nextIndex].focus();
+              tabs[nextIndex].click();
+            }}
+          >
+            <button
+              type="button"
+              id="attendance-overview-tab"
+              className="attendance-tab"
+              role="tab"
+              aria-selected={activeAttendanceTab === "overview"}
+              aria-controls="attendance-overview-panel"
+              tabIndex={activeAttendanceTab === "overview" ? 0 : -1}
+              onClick={() => setActiveAttendanceTab("overview")}
+            >
+              Class register overview
+            </button>
+            <button
+              type="button"
+              id="attendance-report-tab"
+              className="attendance-tab"
+              role="tab"
+              aria-selected={activeAttendanceTab === "report"}
+              aria-controls="attendance-report-panel"
+              tabIndex={activeAttendanceTab === "report" ? 0 : -1}
+              onClick={() => setActiveAttendanceTab("report")}
+            >
+              Attendance report
+            </button>
+          </div>
+        )}
+        {(!canViewReport || activeAttendanceTab === "overview") && (
+          <div
+            className="attendance-tabpanel"
+            role={canViewReport ? "tabpanel" : undefined}
+            id={canViewReport ? "attendance-overview-panel" : undefined}
+            aria-labelledby={
+              canViewReport ? "attendance-overview-tab" : undefined
+            }
+            tabIndex={canViewReport ? 0 : undefined}
+          >
+        {loadingClasses && (
+          <div className="table-message" role="status" aria-live="polite">
+            <LoaderCircle size={18} className="animate-spin" />
+            Loading class attendance…
           </div>
         )}
         {!loadingTerms && !termId && (
@@ -644,56 +808,333 @@ export default function ClassAttendancePage({ user, signOut }) {
         {!loadingClasses && termId && !classes.length && !error && (
           <div className="table-message">
             <UsersRound size={20} />
-            No form tutor assignments are available for this term.
+            No class groups with a form tutor are available for this term.
           </div>
         )}
         {classes.length > 0 && (
-          <div className="attendance-class-list">
-            {classes.map((item) => {
-              const summary = item.attendance;
-              const selected = classGroupId === item.classGroupId;
-              return (
+          <div className="attendance-overview">
+            <div className="attendance-overview-heading">
+              <div>
+                <strong>Class register overview</strong>
+                <span>
+                  {classes.filter((item) => item.attendance.saved).length} of{" "}
+                  {classes.length} classes taken
+                </span>
+              </div>
+            </div>
+            <div className="attendance-class-list" id="attendance-class-list">
+              {classes.slice(0, visibleClassCount).map((item) => {
+                const summary = item.attendance;
+                const selected = classGroupId === item.classGroupId;
+                return (
+                  <button
+                    type="button"
+                    className={`attendance-class-card ${selected ? "attendance-class-card-selected" : ""}`}
+                    key={item.classGroupId}
+                    aria-haspopup="dialog"
+                    aria-controls="attendance-register-dialog"
+                    aria-pressed={selected}
+                    aria-label={`${className(item.classGroup)}, ${summary.saved ? "attendance taken" : "attendance not taken"}, ${item.studentCount} students. ${summary.saved ? "View" : "Open"} register.`}
+                    onClick={(event) => {
+                      registerTrigger.current = event.currentTarget;
+                      setClassGroupId(item.classGroupId);
+                      setNotice("");
+                    }}
+                  >
+                    <span className="attendance-class-card-top">
+                      <strong>{className(item.classGroup)}</strong>
+                      <span
+                        className={`attendance-status-badge ${summary.saved ? "attendance-status-badge-taken" : ""}`}
+                      >
+                        {summary.saved ? "Taken" : "Not taken"}
+                      </span>
+                    </span>
+                    <span className="attendance-class-card-meta">
+                      {item.studentCount} students
+                    </span>
+                    <span className="attendance-class-card-summary">
+                      {summary.saved
+                        ? `${summary.summary.PRESENT} present · ${summary.summary.ABSENT} absent · ${summary.summary.LATE} late · ${summary.summary.EXCUSED} excused`
+                        : "No register saved for this date"}
+                    </span>
+                    <span className="attendance-class-card-action">
+                      {summary.saved ? "View register" : "Open register"}{" "}
+                      <span aria-hidden="true">→</span>
+                    </span>
+                    {summary.saved && (
+                      <span className="attendance-class-card-by">
+                        Recorded by {summary.recordedBy} · {summary.marked}/
+                        {summary.total} marked
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            {visibleClassCount < classes.length && (
+              <div className="attendance-class-load-more">
+                <span role="status" aria-live="polite">
+                  Showing {Math.min(visibleClassCount, classes.length)} of{" "}
+                  {classes.length} classes
+                </span>
                 <button
                   type="button"
-                  className={`attendance-class-card ${selected ? "attendance-class-card-selected" : ""}`}
-                  key={item.classGroupId}
-                  onClick={() => {
-                    setClassGroupId(item.classGroupId);
-                    setNotice("");
-                  }}
+                  className="secondary-button"
+                  aria-controls="attendance-class-list"
+                  onClick={() =>
+                    setVisibleClassCount((count) => count + 4)
+                  }
                 >
-                  <span className="attendance-class-card-top">
-                    <strong>{className(item.classGroup)}</strong>
-                    <span>{item.studentCount} students</span>
-                  </span>
-                  <span className="attendance-class-card-summary">
-                    {summary.saved
-                      ? `${summary.summary.PRESENT} present · ${summary.summary.ABSENT} absent · ${summary.summary.LATE} late · ${summary.summary.EXCUSED} excused`
-                      : "No register saved for this date"}
-                  </span>
-                  <span className="attendance-class-card-action">
-                    {summary.saved ? "Open register" : "Take register"}{" "}
-                    <span aria-hidden="true">→</span>
-                  </span>
-                  {summary.saved && (
-                    <span className="attendance-class-card-by">
-                      Recorded by {summary.recordedBy} · {summary.marked}/
-                      {summary.total} marked
-                    </span>
-                  )}
+                  Load more classes
                 </button>
-              );
-            })}
+              </div>
+            )}
           </div>
         )}
-        {loadingSheet ? (
-          <div className="table-message">
-            <LoaderCircle size={18} className="animate-spin" /> Loading class
-            register…
           </div>
-        ) : (
-          sheet && (
-            <>
+        )}
+        {canViewReport && (
+          activeAttendanceTab === "report" && (
+          <div
+            className="attendance-tabpanel attendance-report-panel"
+            id="attendance-report-panel"
+            role="tabpanel"
+            aria-labelledby="attendance-report-tab"
+            tabIndex={0}
+          >
+            <div className="attendance-report-content">
+              <div className="attendance-report-heading">
+                <div>
+                  <strong>Term attendance details</strong>
+                  <span>
+                    Late marks count as present; excused marks are excluded
+                    from the attendance percentage.
+                  </span>
+                </div>
+                <div className="attendance-report-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => downloadReport("pdf")}
+                    disabled={
+                      reportDownloading ||
+                      reportLoading ||
+                      !termId ||
+                      !reportGroupId
+                    }
+                  >
+                    {reportDownloading ? "Preparing…" : "Download PDF"}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => downloadReport("excel")}
+                    disabled={
+                      reportDownloading ||
+                      reportLoading ||
+                      !termId ||
+                      !reportGroupId
+                    }
+                  >
+                    {reportDownloading ? "Preparing…" : "Download Excel"}
+                  </button>
+                </div>
+              </div>
+              <div className="attendance-report-filters">
+                <label className="field-label">
+                  Class group
+                  <select
+                    className="filter-select"
+                    value={reportGroupId}
+                    onChange={(event) => {
+                      setReportGroupId(event.target.value);
+                      setReportStudentId("");
+                    }}
+                  >
+                    <option value="">All class groups</option>
+                    {reportGroups.map((group) => (
+                      <option key={group.id} value={group.id}>
+                        {group.classLevel} · {group.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field-label">
+                  Individual student
+                  <select
+                    className="filter-select"
+                    value={reportStudentId}
+                    onChange={(event) => setReportStudentId(event.target.value)}
+                    disabled={!reportGroupId || reportLoading}
+                    aria-describedby="attendance-report-student-help"
+                  >
+                    <option value="">All students</option>
+                    {reportStudents.map((row) => (
+                      <option key={row.studentId} value={row.studentId}>
+                        {row.studentName} · {row.admissionNumber}
+                      </option>
+                    ))}
+                  </select>
+                  <span
+                    className="attendance-field-help"
+                    id="attendance-report-student-help"
+                  >
+                    Choose a class group first to filter by student.
+                  </span>
+                </label>
+              </div>
+              {reportGroupId ? (
+                reportLoading ? (
+                  <div
+                    className="table-message"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    Loading attendance report…
+                  </div>
+                ) : (
+                  <div
+                    className="attendance-report-table-wrap"
+                    role="region"
+                    aria-label="Class attendance report"
+                    tabIndex={0}
+                  >
+                    <table className="attendance-report-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Student name</th>
+                          <th scope="col">Admission number</th>
+                          <th scope="col">Class level</th>
+                          <th scope="col">Class group</th>
+                          <th scope="col">Term</th>
+                          <th scope="col">Academic year</th>
+                          <th scope="col">Days present</th>
+                          <th scope="col">Days absent</th>
+                          <th scope="col">Attendance</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {visibleReportRows.map((row) => (
+                          <tr key={row.studentId}>
+                            <td>{row.studentName}</td>
+                            <td>{row.admissionNumber}</td>
+                            <td>{row.classLevel}</td>
+                            <td>{row.classGroup || "-"}</td>
+                            <td>{row.term}</td>
+                            <td>{row.academicYear}</td>
+                            <td>{row.totalDaysPresent}</td>
+                            <td>{row.totalDaysAbsent}</td>
+                            <td>{row.percentageAttendance}%</td>
+                          </tr>
+                        ))}
+                        {!visibleReportRows.length && (
+                          <tr>
+                            <td
+                              className="attendance-report-empty"
+                              colSpan="9"
+                            >
+                              {reportRows.length
+                                ? "No student matches this selection."
+                                : "No attendance report data is available for this term."}
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              ) : (
+                <div className="table-message">
+                  Select a class group to view or download its attendance
+                  details.
+                </div>
+              )}
+            </div>
+          </div>
+          )
+        )}
+        {classGroupId &&
+          createPortal(
+            <div
+              className="modal-backdrop attendance-register-backdrop"
+              role="presentation"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) {
+                  closeRegister();
+                }
+              }}
+            >
+              <section
+                className="user-modal attendance-register-modal"
+                id="attendance-register-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="attendance-register-title"
+                tabIndex={-1}
+                ref={registerDialog}
+              >
+                <div className="modal-heading">
+                  <div>
+                    <p className="eyebrow">
+                      {sheet
+                        ? canEditAttendance
+                          ? sheet.saved
+                            ? "Edit attendance"
+                            : "Take attendance"
+                          : "Attendance details"
+                        : "Attendance register"}
+                    </p>
+                    <h2 id="attendance-register-title">
+                      {sheet
+                        ? className(sheet.classGroup)
+                        : className(
+                            classes.find(
+                              (item) => item.classGroupId === classGroupId,
+                            )?.classGroup,
+                          )}
+                    </h2>
+                    <p>
+                      {date}
+                      {sheet
+                        ? ` · ${sheet.term.academicYear.name} · ${sheet.term.name}`
+                        : ""}
+                    </p>
+                  </div>
+                  <button
+                    className="icon-button"
+                    type="button"
+                    onClick={() => {
+                      closeRegister();
+                    }}
+                    aria-label="Close attendance register"
+                    disabled={saving}
+                  >
+                    <X size={19} />
+                  </button>
+                </div>
+                <div className="attendance-register-modal-body">
+                  {loadingSheet ||
+                  (!sheet && !sheetError) ||
+                  (sheet && sheet.classGroup.id !== classGroupId) ? (
+                    <div className="table-message">
+                      <LoaderCircle size={18} className="animate-spin" />{" "}
+                      Loading class register…
+                    </div>
+                  ) : sheetError ? (
+                    <div className="attendance-register-error" role="alert">
+                      <p>{sheetError}</p>
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() =>
+                          setSheetLoadAttempt((attempt) => attempt + 1)
+                        }
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : sheet ? (
+                    <>
               <div className="attendance-summary">
                 <div>
                   <span className="attendance-class-icon">
@@ -726,34 +1167,62 @@ export default function ClassAttendancePage({ user, signOut }) {
                   Attendance can only be changed while the term is open.
                 </div>
               )}
-              <div className="attendance-register-heading" hidden>
+              <div className="attendance-register-heading">
                 <span>
                   <strong>{sheet.students.length}</strong> students ·{" "}
-                  <strong>{markedCount}</strong> marked{" "}
+                  <strong>{markedCount}</strong> marked ·{" "}
+                  <strong>{sheet.students.length - markedCount}</strong>{" "}
+                  remaining{" "}
                   {sheet.saved && (
                     <span className="attendance-saved">
                       <Check size={14} /> Saved
                     </span>
                   )}
                 </span>
+                <div
+                  className="attendance-progress"
+                  role="progressbar"
+                  aria-label="Students marked"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.max(sheet.students.length, 1)}
+                  aria-valuenow={markedCount}
+                  aria-valuetext={`${markedCount} of ${sheet.students.length} students marked`}
+                >
+                  <span
+                    style={{
+                      width: `${sheet.students.length ? (markedCount / sheet.students.length) * 100 : 0}%`,
+                    }}
+                  />
+                </div>
                 <div className="attendance-register-actions">
-                  <button
-                    className="text-button"
-                    type="button"
-                    onClick={() => setClassGroupId("")}
-                  >
-                    Choose another class
-                  </button>
                   {canEditAttendance && (
                     <button
                       className="secondary-button"
                       type="button"
                       onClick={markAllPresent}
                       disabled={
-                        !sheet.students.length || sheet.term.status !== "OPEN"
+                        !sheet.students.length ||
+                        sheet.term.status !== "OPEN" ||
+                        saving
                       }
                     >
                       <CheckCheck size={15} /> Mark all present
+                    </button>
+                  )}
+                  {cameraActive && (
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      onClick={() => {
+                        cameraRequestedRef.current = false;
+                        cameraControls.current?.stop();
+                        cameraControls.current = null;
+                        setCameraActive(false);
+                        setCameraRequested(false);
+                        setCameraMessage("Camera stopped.");
+                      }}
+                    >
+                      Stop camera
                     </button>
                   )}
                 </div>
@@ -777,7 +1246,7 @@ export default function ClassAttendancePage({ user, signOut }) {
                       }}
                     >
                       <input
-                        autoFocus
+                        id="attendance-scan-code"
                         autoComplete="off"
                         className="search-input"
                         value={scanCode}
@@ -792,19 +1261,28 @@ export default function ClassAttendancePage({ user, signOut }) {
                       >
                         {scanBusy ? "Checking…" : "Process scan"}
                       </button>
-                      {!cameraActive && cameraMessage && (
-                        <button
-                          className="secondary-button"
-                          type="button"
-                          onClick={startCamera}
-                          disabled={scanBusy}
-                        >
-                          <Camera size={15} /> Retry camera
+                      {!cameraActive && (
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            onClick={() => {
+                              cameraRequestedRef.current = true;
+                              setCameraRequested(true);
+                              startCamera();
+                            }}
+                            disabled={scanBusy}
+                          >
+                            <Camera size={15} />{" "}
+                          {cameraMessage ? "Retry camera" : "Start camera"}
                         </button>
                       )}
                     </form>
                     {cameraMessage && (
-                      <span className="attendance-camera-message">
+                      <span
+                        className="attendance-camera-message"
+                        role="status"
+                        aria-live="polite"
+                      >
                         {cameraMessage}
                       </span>
                     )}
@@ -861,11 +1339,12 @@ export default function ClassAttendancePage({ user, signOut }) {
                   term.
                 </div>
               ) : (
-                <div className="attendance-list">
+                <div className="attendance-list" role="list" aria-label="Students in attendance register">
                   {sheet.students.map((row, index) => (
                     <div
                       className={`attendance-row ${canDownloadStudentQr ? "" : "attendance-row-no-qr"}`}
                       key={row.enrollmentId}
+                      role="listitem"
                     >
                       <span className="attendance-row-number">{index + 1}</span>
                       <div className="attendance-student">
@@ -904,6 +1383,9 @@ export default function ClassAttendancePage({ user, signOut }) {
                               : undefined
                         }
                         aria-label={`Attendance for ${studentName(row.student)}`}
+                        aria-required={
+                          canEditAttendance && sheet.term.status === "OPEN"
+                        }
                       >
                         <option value="">Mark attendance</option>
                         {MARKS.map((mark) => (
@@ -936,9 +1418,13 @@ export default function ClassAttendancePage({ user, signOut }) {
               {canEditAttendance && (
                 <div className="attendance-footer">
                   <span>
-                    {sheet.saved
+                    {saving
+                      ? "Saving attendance…"
+                      : sheet.saved
                       ? "You can update this register while the term is open."
-                      : "Mark every student before saving the register."}
+                      : markedCount === sheet.students.length
+                        ? "All students are marked and ready to save."
+                        : `Mark ${sheet.students.length - markedCount} more student${sheet.students.length - markedCount === 1 ? "" : "s"} to save.`}
                   </span>
                   <button
                     className="primary-button"
@@ -962,11 +1448,34 @@ export default function ClassAttendancePage({ user, signOut }) {
                         ? "Update attendance"
                         : "Save attendance"}
                   </button>
+                  <button
+                    className="secondary-button attendance-close-button"
+                    type="button"
+                    onClick={closeRegister}
+                    disabled={saving}
+                  >
+                    Close
+                  </button>
                 </div>
               )}
-            </>
-          )
-        )}
+              {!canEditAttendance && (
+                <div className="attendance-footer attendance-readonly-footer">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={closeRegister}
+                  >
+                    Close
+                  </button>
+                </div>
+              )}
+                    </>
+                  ) : null}
+                </div>
+              </section>
+            </div>,
+            document.body,
+          )}
       </section>
     </>
   );

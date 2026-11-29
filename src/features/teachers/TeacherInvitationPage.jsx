@@ -41,12 +41,12 @@ export default function TeacherInvitationPage() {
           <form className="user-form" onSubmit={handleSubmit}>
             <label className="field-label">
               Password
-              <PasswordInput autoComplete="new-password" minLength={12} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} required />
-              <span className="field-hint">Use at least 12 characters.</span>
+              <PasswordInput autoComplete="new-password" minLength={8} maxLength={128} value={password} onChange={(event) => setPassword(event.target.value)} required />
+              <span className="field-hint">Use at least 8 characters.</span>
             </label>
             <label className="field-label">
               Confirm password
-              <PasswordInput autoComplete="new-password" minLength={12} maxLength={128} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required />
+              <PasswordInput autoComplete="new-password" minLength={8} maxLength={128} value={confirmation} onChange={(event) => setConfirmation(event.target.value)} required />
             </label>
             {error && <p className="form-error" role="alert">{error}</p>}
             <button className="primary-button w-full justify-center" type="submit" disabled={busy}>

@@ -91,8 +91,8 @@ export default function SchoolSignup({ onBack, onCreated }) {
       setError('The passwords do not match.');
       return;
     }
-    if (adminPassword.length < 12) {
-      setError('Choose a password with at least 12 characters.');
+    if (adminPassword.length < 8) {
+      setError('Choose a password with at least 8 characters.');
       return;
     }
     if (!planId) {
@@ -226,12 +226,12 @@ export default function SchoolSignup({ onBack, onCreated }) {
             </label>
             <label className="field-label">
               Password
-              <PasswordInput autoComplete="new-password" minLength={12} maxLength={128} placeholder="At least 12 characters" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} required />
-              <span className="field-hint">Use at least 12 characters.</span>
+              <PasswordInput autoComplete="new-password" minLength={8} maxLength={128} placeholder="At least 8 characters" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} required />
+              <span className="field-hint">Use at least 8 characters.</span>
             </label>
             <label className="field-label">
               Confirm password
-              <PasswordInput autoComplete="new-password" minLength={12} maxLength={128} placeholder="Enter your password again" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required />
+              <PasswordInput autoComplete="new-password" minLength={8} maxLength={128} placeholder="Enter your password again" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required />
             </label>
           </div>}
           {error && <p className="form-error" role="alert">{error}</p>}
