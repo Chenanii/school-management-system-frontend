@@ -1,8 +1,6 @@
-import { ArrowRight, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronRight, ClipboardCheck, ClipboardList, Clock3, FileText, GraduationCap, LockKeyhole, School, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, CalendarDays, Check, ClipboardCheck, ClipboardList, Clock3, FileText, GraduationCap, LockKeyhole, School } from 'lucide-react';
 import StatCard from './StatCard.jsx';
 import PeopleTable from '../directory/PeopleTable.jsx';
-import StatusBadge from '../directory/StatusBadge.jsx';
-import { formatName, initials } from '../../shared/utils/people.js';
 import ClassDistributionPanel from '../students/ClassDistributionPanel.jsx';
 import ExamResultsStatus from './ExamResultsStatus.jsx';
 import nexaLogo from '../../assets/Nexa-Logo-Final.png';
@@ -104,25 +102,7 @@ export default function OverviewPage({ summary, loading, error, onRetry, onNavig
         )}
       </div>
       {canSeeSchoolRecords && summary.school && <ClassDistributionPanel distribution={summary.classDistribution} loading={loading || !summary.classDistribution} compact />}
-      {canSeeSchoolRecords && summary.user.role !== 'SUPER_ADMIN' && <div className="content-grid">
-        <PeopleTable people={recent} type="students" loading={loading} error={error} onRetry={onRetry} compact onViewAll={() => onNavigate('students')} onEmptyAction={() => onNavigate('students')} />
-        <section className="panel staff-panel">
-          <div className="panel-heading">
-            <div>
-              <h2 className="text-[15px] font-semibold tracking-[-0.02em] text-ink">Your staff</h2>
-              <p className="mt-1 text-xs text-muted">A quick look at your team</p>
-            </div>
-            <button className="icon-button" onClick={() => onNavigate('staff')} aria-label="View staff"><ArrowUpRight size={17} /></button>
-          </div>
-          {loading ? <div className="table-message"><span className="loading-line" /></div>
-            : summary.teachers.length === 0 ? <div className="empty-state compact-empty"><div className="empty-state-icon"><Users size={21} /></div><p className="mt-3 text-sm font-semibold text-ink">Your team starts here</p><p className="mt-1 text-xs leading-5 text-muted">Staff profiles will appear as they join your school.</p></div>
-              : <div className="staff-list">{summary.teachers.slice(0, 4).map((teacher) => {
-                const profile = teacher.user || teacher;
-                return <div className="staff-row" key={teacher.id}><div className="person-avatar person-staff">{initials(profile) || '?'}</div><div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-ink">{formatName(profile)}</div><div className="mt-0.5 truncate text-xs text-muted">{profile.email || teacher.email || 'Staff member'}</div></div><StatusBadge status={teacher.status} /></div>;
-              })}</div>}
-          <button className="panel-footer" onClick={() => onNavigate('staff')}>View staff <ChevronRight size={15} /></button>
-        </section>
-      </div>}
+      {canSeeSchoolRecords && summary.user.role !== 'SUPER_ADMIN' && <PeopleTable people={recent} type="students" loading={loading} error={error} onRetry={onRetry} compact onViewAll={() => onNavigate('students')} onEmptyAction={() => onNavigate('students')} />}
       <div className="dashboard-footnote"><Check size={14} /><span>Your school records are securely synced.</span><span className="footnote-spacer" /><span className="dashboard-credit"><img className="dashboard-nexa-logo" src={nexaLogo} alt="" /><span>Developed by <strong>Nexa Circuit LTD</strong></span></span></div>
     </>
   );
