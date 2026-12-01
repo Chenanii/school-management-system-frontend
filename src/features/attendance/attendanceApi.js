@@ -25,6 +25,32 @@ export function fetchAttendanceClasses(termId, date) {
   return apiRequest(`/attendance/classes?${params}`);
 }
 
+export async function downloadAttendancePerformance({ termId, date, format }) {
+  const params = new URLSearchParams({ termId, date, format });
+  const headers = new Headers();
+  const token = getAccessToken();
+  const schoolId = getSchoolContextId();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (schoolId) headers.set('X-School-ID', schoolId);
+  const response = await fetch(`${API_BASE_URL}/attendance/classes?${params}`, { headers });
+  if (!response.ok) {
+    let message = 'The tutor performance report could not be downloaded.';
+    try { message = (await response.json()).error?.message || message; } catch { /* keep fallback */ }
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || `form-tutor-performance.${format === 'excel' ? 'xls' : 'pdf'}`;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export function fetchAttendanceSheet({ termId, classGroupId, date }) {
   const params = new URLSearchParams({ termId, classGroupId, date });
   return apiRequest(`/attendance/sheet?${params}`);

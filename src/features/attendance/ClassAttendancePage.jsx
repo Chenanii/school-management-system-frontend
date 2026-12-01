@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   downloadAttendanceReport,
+  downloadAttendancePerformance,
   downloadStudentQr,
   fetchAttendanceClasses,
   fetchAttendanceMethod,
@@ -648,6 +649,19 @@ export default function ClassAttendancePage({ user, signOut }) {
     }
   }
 
+  async function downloadPerformance(format) {
+    setReportDownloading(true);
+    setError("");
+    try {
+      await downloadAttendancePerformance({ termId, date, format });
+    } catch (cause) {
+      setError(cause.message);
+      if (cause.status === 401) signOut();
+    } finally {
+      setReportDownloading(false);
+    }
+  }
+
   return (
     <>
       <AssessmentPopup message={error} onDismiss={() => setError("")} />
@@ -782,6 +796,18 @@ export default function ClassAttendancePage({ user, signOut }) {
             >
               Attendance report
             </button>
+              <button
+                type="button"
+                id="attendance-performance-tab"
+                className="attendance-tab"
+                role="tab"
+                aria-selected={activeAttendanceTab === "performance"}
+                aria-controls="attendance-performance-panel"
+                tabIndex={activeAttendanceTab === "performance" ? 0 : -1}
+                onClick={() => setActiveAttendanceTab("performance")}
+              >
+                Tutor performance
+              </button>
           </div>
         )}
         {(!canViewReport || activeAttendanceTab === "overview") && (
@@ -891,6 +917,44 @@ export default function ClassAttendancePage({ user, signOut }) {
             )}
           </div>
         )}
+          </div>
+        )}
+        {canViewReport && activeAttendanceTab === "performance" && (
+          <div className="attendance-tabpanel attendance-report-panel" id="attendance-performance-panel" role="tabpanel" aria-labelledby="attendance-performance-tab" tabIndex={0}>
+            <div className="attendance-report-content">
+              <div className="attendance-report-heading">
+                <div>
+                  <strong>Form tutor attendance-taking</strong>
+                  <span>Registers saved through {date || "today"}; weekdays are estimated and do not account for school holidays.</span>
+                </div>
+                <div className="attendance-report-actions">
+                  <button type="button" className="secondary-button" onClick={() => downloadPerformance("pdf")} disabled={reportDownloading || !termId || !date}>
+                    {reportDownloading ? "Preparing…" : "Download PDF"}
+                  </button>
+                  <button type="button" className="secondary-button" onClick={() => downloadPerformance("excel")} disabled={reportDownloading || !termId || !date}>
+                    {reportDownloading ? "Preparing…" : "Download Excel"}
+                  </button>
+                </div>
+              </div>
+              <div className="attendance-report-table-wrap" role="region" aria-label="Form tutor attendance-taking performance" tabIndex={0}>
+                <table className="attendance-report-table">
+                  <thead><tr><th>Form tutor</th><th>Class</th><th>Registers saved</th><th>Weekdays elapsed</th><th>Coverage</th></tr></thead>
+                  <tbody>
+                    {classes.map((item) => {
+                      const performance = item.attendancePerformance;
+                      return <tr key={item.classGroupId}>
+                        <td>{item.teacher.firstName} {item.teacher.lastName}</td>
+                        <td>{className(item.classGroup)}</td>
+                        <td>{performance.sessionsRecorded}</td>
+                        <td>{performance.expectedWeekdays}</td>
+                        <td><strong>{performance.coveragePercent}%</strong></td>
+                      </tr>;
+                    })}
+                    {!classes.length && <tr><td colSpan={5} className="attendance-report-empty">No form tutor assignments are available for this term.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
         {canViewReport && (

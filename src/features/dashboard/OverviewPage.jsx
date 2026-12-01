@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUpRight, BookOpen, CalendarDays, Check, ClipboardCheck, ClipboardList, Clock3, FileText, GraduationCap, LockKeyhole, School, Users } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronRight, ClipboardCheck, ClipboardList, Clock3, FileText, GraduationCap, LockKeyhole, School, Users } from 'lucide-react';
 import StatCard from './StatCard.jsx';
 import PeopleTable from '../directory/PeopleTable.jsx';
 import ClassDistributionPanel from '../students/ClassDistributionPanel.jsx';
